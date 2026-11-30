@@ -21,6 +21,13 @@ libloading = { version = "0.9", optional = true }
 # Optional: clap CLI parser for the `hmn` binary (cli feature only)
 clap = { version = "4", optional = true, features = ["derive"] }
 
+# Optional: JSON Schema generation for the `hmn watch --json` record types
+# (schema feature only). `schemars` 1.x emits draft 2020-12; `serde_json`
+# renders and compares the generated file in the drift test. Neither is
+# built unless `--features schema` is passed.
+schemars = { version = "1", optional = true }
+serde_json = { version = "1", optional = true }
+
 # Optional: Ctrl+C handling for `hmn watch`'s graceful closing summary
 # (cli feature only). Safe cross-platform API (SetConsoleCtrlHandler on
 # Windows, sigaction on Unix) — no unsafe code added to this crate.
@@ -81,6 +88,12 @@ debug-output = []
 # `cargo add hypomnesis --no-default-features --features nvml,dxgi,pdh`.
 # `ctrlc` backs `hmn watch`'s graceful Ctrl+C closing summary.
 cli = ["dep:clap", "dep:ctrlc"]
+# `schema` (default-off) compiles the documented record types of
+# `hmn watch --json` (`src/bin/hmn/records.rs`) and the test that keeps
+# `docs/schema/hmn-watch.schema.json`, generated from them with `schemars`,
+# in step with them. The shipped binary and the default build tree are
+# unchanged: the writers stay hand-rolled.
+schema = ["dep:schemars", "dep:serde_json"]
 # `test-helpers` exposes builders — `GpuDeviceInfoBuilder`,
 # `GpuProcessEntryBuilder`, `SpillReportBuilder` — for downstream tests
 # that need synthetic fixtures of those `#[non_exhaustive]` types.

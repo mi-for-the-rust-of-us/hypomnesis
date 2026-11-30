@@ -1,0 +1,454 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WatchRecord",
+  "description": "One line of `hmn watch --json` output, discriminated by its `kind` key.\n\nThe stream is one `start` record, then `sample` records (one per watched\nprocess per interval), then one `summary` record. A `start` with no\nclosing `summary` means the run was cut short.",
+  "oneOf": [
+    {
+      "description": "The first record, written once at attach.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "start"
+        }
+      },
+      "$ref": "#/$defs/WatchStart",
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "description": "One watched process's reading for one interval.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "sample"
+        }
+      },
+      "$ref": "#/$defs/WatchSample",
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "description": "The closing record, written once when the watch ends.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "summary"
+        }
+      },
+      "$ref": "#/$defs/WatchSummary",
+      "required": [
+        "kind"
+      ]
+    }
+  ],
+  "$defs": {
+    "WatchPidSummary": {
+      "description": "End-of-watch peaks and baselines of one watched process.",
+      "type": "object",
+      "properties": {
+        "baseline_shared_bytes": {
+          "description": "Shared-resident bytes at the first sample.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "baseline_used_bytes": {
+          "description": "Committed bytes at the first sample.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "name": {
+          "description": "The name from the most recent sample that resolved one, else the latest\ndirect lookup's. `null` when none resolved.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "paged": {
+          "description": "Whether this process was paged in at least one interval. `null` when\nspill was not measurable for this run.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "peak_shared_bytes": {
+          "description": "Highest shared-resident reading across the watch, in bytes.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "peak_used_bytes": {
+          "description": "Highest committed reading across the watch, in bytes.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "pid": {
+          "description": "The process ID.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pid",
+        "name",
+        "baseline_used_bytes",
+        "peak_used_bytes",
+        "baseline_shared_bytes",
+        "peak_shared_bytes",
+        "paged"
+      ]
+    },
+    "WatchSample": {
+      "description": "A `sample` record: one watched process's reading for one interval. All\nrows of one interval share `t_ms` and `wall_clock`.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The process name. `null` when neither the listing nor a direct lookup\ncould name the process.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "paged": {
+          "description": "Whether this process is being paged this interval: the GPU is\nspilling and its shared bytes are at least 256 MiB. `null` exactly\nwhen `spilling` is.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "pid": {
+          "description": "The process ID.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "shared_delta_bytes": {
+          "description": "Signed change of `shared_used_bytes` against the previous interval, in\nbytes.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "shared_used_bytes": {
+          "description": "Shared-resident bytes of this process this interval: the GPU memory\nWindows moved out to system RAM (Task Manager's *Shared GPU memory*).",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "spilling": {
+          "description": "Whether the watched GPU is spilling at this interval. The same value\non every row of one interval. `null` when spill is not measurable\nhere, never collapsed into `false`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "t_ms": {
+          "description": "Milliseconds since attach, taken just before the interval's\nlisting call.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "used_bytes": {
+          "description": "Committed VRAM bytes of this process on the watched GPU this\ninterval.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "used_delta_bytes": {
+          "description": "Signed change of `used_bytes` against the previous interval, in bytes;\nnegative when memory was freed.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "wall_clock": {
+          "description": "UTC wall-clock time captured at the same instant as `t_ms`,\nISO-8601 with millisecond precision.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t_ms",
+        "wall_clock",
+        "pid",
+        "name",
+        "used_bytes",
+        "used_delta_bytes",
+        "shared_used_bytes",
+        "shared_delta_bytes",
+        "spilling",
+        "paged"
+      ]
+    },
+    "WatchSelection": {
+      "description": "How `hmn watch` chooses the processes it follows: the machine-readable\ncounterpart of the mode and criterion on the stderr header.",
+      "type": "object",
+      "properties": {
+        "filters": {
+          "description": "The `--filter` patterns as typed. Empty means no name filter; a name\nqualifies when it contains any one of them, ignoring case.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "min_bytes": {
+          "description": "`--min`: the smallest total footprint, in bytes, a process needs to be\nconsidered. `null` when `--min` was not given.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "mode": {
+          "description": "`explicit` when process IDs were given on the command line, `top`\nfor auto-selection once at attach, `follow_new` for auto-selection\nrepeated every interval (`--follow-new`).",
+          "$ref": "#/$defs/WatchSelectionMode"
+        },
+        "pids": {
+          "description": "The explicit process IDs, in the order given. Empty in the two\nauto-selecting modes.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "top": {
+          "description": "How many processes auto-selection keeps (`--top`). `null` in\n`explicit` mode, where it is ignored.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "mode",
+        "pids",
+        "top",
+        "filters",
+        "min_bytes"
+      ]
+    },
+    "WatchSelectionMode": {
+      "description": "The values of [`WatchSelection::mode`].",
+      "oneOf": [
+        {
+          "description": "Exactly the process IDs given on the command line are watched.",
+          "type": "string",
+          "const": "explicit"
+        },
+        {
+          "description": "The top processes by committed VRAM are chosen once at attach.",
+          "type": "string",
+          "const": "top"
+        },
+        {
+          "description": "The top processes are re-chosen every interval (`--follow-new`).",
+          "type": "string",
+          "const": "follow_new"
+        }
+      ]
+    },
+    "WatchSpillEpisode": {
+      "description": "One spill episode in a `summary` record: a stretch of consecutive\nobservations in which shared-resident bytes grew past the threshold.",
+      "type": "object",
+      "properties": {
+        "duration_ms": {
+          "description": "Duration of the episode in milliseconds.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "end_label": {
+          "description": "Label of the observation that ended it. `null` for an episode still\nopen when the watch ended.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "observations": {
+          "description": "Number of observations in the episode.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "peak_shared_bytes": {
+          "description": "Highest shared-resident reading during the episode, in bytes.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "start_label": {
+          "description": "Label of the observation that started the episode.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start_label",
+        "end_label",
+        "peak_shared_bytes",
+        "observations",
+        "duration_ms"
+      ]
+    },
+    "WatchStart": {
+      "description": "The `start` record: which `hmn` build ran, the invocation, the device,\nthe timing, and how processes were chosen. Makes a capture\nself-describing.",
+      "type": "object",
+      "properties": {
+        "argv": {
+          "description": "The invocation, every argument as typed, except that the program path\nis reduced to its file name.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "device": {
+          "description": "Zero-based index of the watched GPU.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "device_name": {
+          "description": "Model name of the watched GPU. `null` when the backend has no name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "duration_ms": {
+          "description": "The requested watch duration in milliseconds. `null` when the watch\nruns until interrupted.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "hmn_version": {
+          "description": "The `hmn` version that wrote the stream (`CARGO_PKG_VERSION`).",
+          "type": "string"
+        },
+        "interval_ms": {
+          "description": "The sampling interval in milliseconds.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "selection": {
+          "description": "How processes were chosen.",
+          "$ref": "#/$defs/WatchSelection"
+        },
+        "t_ms": {
+          "description": "Milliseconds since attach. Always `0` on this record.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "wall_clock": {
+          "description": "UTC wall-clock time of the first sample, ISO-8601 with millisecond\nprecision (`YYYY-MM-DDThh:mm:ss.mmmZ`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t_ms",
+        "wall_clock",
+        "hmn_version",
+        "argv",
+        "device",
+        "device_name",
+        "interval_ms",
+        "duration_ms",
+        "selection"
+      ]
+    },
+    "WatchSummary": {
+      "description": "The `summary` record, written once when the watch ends: the spill report\nof the watched GPU, then the per-process peaks. The `measurable: false`\nall-zeros shape is written when spill tracking is unavailable, so a\nconsumer parses one shape either way.",
+      "type": "object",
+      "properties": {
+        "baseline_shared_bytes": {
+          "description": "The first observation's shared-resident reading, in bytes: the\nbaseline the growth threshold is measured against. `0` when nothing\nwas observed.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "dedicated_limit_bytes": {
+          "description": "The adapter's dedicated VRAM capacity in bytes. `0` means unknown, not\na real capacity.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "episodes": {
+          "description": "Every spill episode, in observation order. Empty when no spill was\nobserved.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WatchSpillEpisode"
+          }
+        },
+        "measurable": {
+          "description": "Whether the spill tracker had a live measurement source. `false`\ndistinguishes \"no spill because none occurred\" from \"no spill because\nthis platform cannot tell\".",
+          "type": "boolean"
+        },
+        "observations": {
+          "description": "Number of successful spill observations folded into the report. `0`\nwhere spill is not measurable.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "peak_dedicated_bytes": {
+          "description": "Highest dedicated-resident reading across the watch, in bytes. `0`\nwhen nothing was observed.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "peak_shared_bytes": {
+          "description": "Highest shared-resident reading across the watch, in bytes. `0` when\nnothing was observed.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "per_pid": {
+          "description": "One entry per watched process: its peaks and baselines.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WatchPidSummary"
+          }
+        },
+        "spilled": {
+          "description": "Whether any spill episode was observed.",
+          "type": "boolean"
+        },
+        "spilling_at_attach": {
+          "description": "`hmn ps`'s one-snapshot verdict taken at attach. `true` means the\nbaseline already includes a spill under way, which the episodes do not\ncount. `null` when not measurable.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "total_spill_duration_ms": {
+          "description": "Total duration of all spill episodes, in milliseconds.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "measurable",
+        "spilled",
+        "observations",
+        "baseline_shared_bytes",
+        "peak_shared_bytes",
+        "peak_dedicated_bytes",
+        "dedicated_limit_bytes",
+        "total_spill_duration_ms",
+        "episodes",
+        "spilling_at_attach",
+        "per_pid"
+      ]
+    }
+  }
+}
