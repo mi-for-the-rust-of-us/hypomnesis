@@ -1,0 +1,883 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WatchRecord",
+  "description": "One line of `hmn watch --json` output, discriminated by its `kind` key.\n\nThe stream is one `start` record, then, per interval, an optional `gap`\nrecord and the `sample` records (one per watched process per GPU it\nholds memory on), then one `summary` record. A `start` with no closing\n`summary` means the run was cut short. A reader ignores a record whose\n`kind` it does not know, as it ignores a key it does not know.",
+  "oneOf": [
+    {
+      "description": "The first record, written once at attach.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "start"
+        }
+      },
+      "$ref": "#/$defs/WatchStart",
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "description": "One watched process's reading on one GPU for one interval.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "sample"
+        }
+      },
+      "$ref": "#/$defs/WatchSample",
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "description": "An interval in which at least one GPU could not be listed.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "gap"
+        }
+      },
+      "$ref": "#/$defs/WatchGap",
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "description": "The closing record, written once when the watch ends.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "summary"
+        }
+      },
+      "$ref": "#/$defs/WatchSummary",
+      "required": [
+        "kind"
+      ]
+    }
+  ],
+  "$defs": {
+    "WatchBeyondTop": {
+      "description": "Processes left out by `--top N`, in `scope.beyond_top`.",
+      "type": "object",
+      "properties": {
+        "devices": {
+          "description": "The GPUs those processes sit on (not the used GPUs of `summary.devices`),\nin index order. Empty when `pid_count` is `0`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WatchDeviceRef"
+          }
+        },
+        "pid_count": {
+          "description": "How many processes were left out: at attach for `top` and for\n`explicit`; under `--follow-new`, the count of the latest interval,\nnot a total over the run. `0` when `--top` left none out.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pid_count",
+        "devices"
+      ]
+    },
+    "WatchDeviceRef": {
+      "description": "A GPU named by its index, in `scope.beyond_top.devices[]`.",
+      "type": "object",
+      "properties": {
+        "device": {
+          "description": "Zero-based index of the GPU.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "device"
+      ]
+    },
+    "WatchDeviceSummary": {
+      "description": "One GPU used by the watched processes, in `summary.devices[]`: the spill\nreport of that GPU and its peak load.",
+      "type": "object",
+      "properties": {
+        "baseline_shared_bytes": {
+          "description": "This GPU's first shared-resident reading, in bytes: the baseline the\ngrowth threshold is measured against. Like the other spill readings,\nit covers every process on the GPU, watched or not. `0` when nothing\nwas observed, and on every backend but Windows `PDH`.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "dedicated_limit_bytes": {
+          "description": "This GPU's dedicated VRAM capacity as the OS reports it, in bytes. On\nWindows it is `DXGI`'s `DedicatedVideoMemory`, which leaves out the\nmemory the driver reserves, so it reads below `total_bytes`. `0` means\nunknown, not a real capacity.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "device": {
+          "description": "Zero-based index of the GPU.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "device_name": {
+          "description": "Model name of the GPU. `null` when the backend has no name. Named\n`device_name`, not `name`, so a `\"name\":` count still counts\nprocesses.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "episodes": {
+          "description": "This GPU's spill episodes, in observation order. Empty when none was\nobserved. The only place an episode is attributed to a GPU.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WatchSpillEpisode"
+          }
+        },
+        "measurable": {
+          "description": "Whether the spill tracker had a live measurement source on this GPU.\n`false` distinguishes \"no spill because none occurred\" from \"no spill\nbecause this platform cannot tell\".",
+          "type": "boolean"
+        },
+        "observations": {
+          "description": "Number of successful spill observations of this GPU. `0` where spill\nis not measurable.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "peak_dedicated_bytes": {
+          "description": "Highest dedicated-resident reading of this GPU across the watch, over\nevery process on it, watched or not, in bytes; `peak_used_bytes` is\nthe watched processes' part. `0` when nothing was observed.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "peak_shared_bytes": {
+          "description": "Highest shared-resident reading of this GPU across the watch, over\nevery process on it, in bytes: the GPU memory Windows moved out to\nsystem RAM (Task Manager's *Shared GPU memory*). `0` when nothing was\nobserved, and on every backend but Windows `PDH`, where\n`measurable: false` marks the case.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "peak_used_bytes": {
+          "description": "The peak, over intervals, of the watched processes' `used_bytes`\nsummed on this GPU, in bytes.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "spilled": {
+          "description": "Whether any spill episode was observed on this GPU.",
+          "type": "boolean"
+        },
+        "spilling_at_attach": {
+          "description": "`hmn ps`'s one-snapshot verdict for this GPU at attach. `true` means\nthe baseline already includes a spill under way, which the episodes do\nnot count. `null` when not measurable.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "total_bytes": {
+          "description": "This GPU's size in bytes as the driver reports it, read once at\nattach: the `total_bytes` of `hmn --json`. Non-zero on Linux.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "total_spill_duration_ms": {
+          "description": "Total duration of this GPU's spill episodes, in milliseconds.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "device",
+        "device_name",
+        "measurable",
+        "spilled",
+        "observations",
+        "baseline_shared_bytes",
+        "peak_shared_bytes",
+        "peak_dedicated_bytes",
+        "dedicated_limit_bytes",
+        "total_spill_duration_ms",
+        "episodes",
+        "spilling_at_attach",
+        "peak_used_bytes",
+        "total_bytes"
+      ]
+    },
+    "WatchFailedDevice": {
+      "description": "A GPU that failed to list, in `scope.failed_devices[]`.",
+      "type": "object",
+      "properties": {
+        "device": {
+          "description": "Zero-based index of the GPU.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "error": {
+          "description": "The failure text of its latest failed listing, the one at\n`last_failed_t_ms`. Free-form and backend-specific, not an enumeration;\nthe text of each failed interval is in that interval's `gap` record.",
+          "type": "string"
+        },
+        "failed_interval_count": {
+          "description": "How many intervals its listing failed in.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "first_failed_t_ms": {
+          "description": "Milliseconds since attach of its first failed listing. `0` when it\nfailed at attach.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "last_failed_t_ms": {
+          "description": "Milliseconds since attach of its latest failed listing.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "device",
+        "error",
+        "first_failed_t_ms",
+        "last_failed_t_ms",
+        "failed_interval_count"
+      ]
+    },
+    "WatchGap": {
+      "description": "A `gap` record: written for each interval after attach in which a sampled\nGPU's listing failed, before that interval's `sample` records. The JSON\nmirror of the stderr failure line. Failures at attach are not repeated\nhere: they are in `start.scope.failed_devices`, so there is no `gap` at\n`t_ms` `0`.",
+      "type": "object",
+      "properties": {
+        "failed_devices": {
+          "description": "Every GPU whose listing failed this interval (the whole run's failed\nGPUs are `scope.failed_devices`). Never empty.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WatchGapDevice"
+          }
+        },
+        "t_ms": {
+          "description": "Milliseconds since attach of the interval.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "wall_clock": {
+          "description": "UTC wall-clock time of the interval, ISO-8601 with millisecond\nprecision.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t_ms",
+        "wall_clock",
+        "failed_devices"
+      ]
+    },
+    "WatchGapDevice": {
+      "description": "A GPU that failed to list in one interval, in `gap.failed_devices[]`.",
+      "type": "object",
+      "properties": {
+        "device": {
+          "description": "Zero-based index of the GPU.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "error": {
+          "description": "The failure text for this interval.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "device",
+        "error"
+      ]
+    },
+    "WatchPidDeviceSummary": {
+      "description": "End-of-watch peaks and baselines of one watched process on one GPU, in\n`summary.pids[]`.",
+      "type": "object",
+      "properties": {
+        "baseline_shared_bytes": {
+          "description": "Shared-resident bytes on this GPU at the pair's first reading. `0` on\nevery backend but Windows `PDH`.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "baseline_used_bytes": {
+          "description": "Committed bytes on this GPU at the pair's first reading: the\nprocess's first sample for a process on this GPU from the start, a\nlater one for a pair that began later.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "device": {
+          "description": "Zero-based index of the GPU of this entry. `null` for a process that\nwas never listed on any GPU that answered (its bytes are then `0`).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "name": {
+          "description": "The name from the most recent sample that resolved one, else the latest\ndirect lookup's. `null` when none resolved.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "paged": {
+          "description": "Whether this process was paged on this GPU in at least one interval.\n`null` when spill was not measurable for this run. A pair stays in the\nlist after its bytes drop to `0`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "peak_shared_bytes": {
+          "description": "Highest shared-resident reading on this GPU across the watch, in bytes.\n`0` on every backend but Windows `PDH`.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "peak_used_bytes": {
+          "description": "Highest committed reading on this GPU across the watch, in bytes.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "pid": {
+          "description": "The process ID.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pid",
+        "name",
+        "device",
+        "baseline_used_bytes",
+        "peak_used_bytes",
+        "baseline_shared_bytes",
+        "peak_shared_bytes",
+        "paged"
+      ]
+    },
+    "WatchPidSummary": {
+      "description": "End-of-watch peaks and baselines of one watched process, summed over its\nGPUs, in the deprecated `summary.per_pid[]`.",
+      "type": "object",
+      "properties": {
+        "baseline_shared_bytes": {
+          "description": "Shared-resident bytes at the process's first sample, summed over the\nGPUs it was on then.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "baseline_used_bytes": {
+          "description": "Committed bytes at the process's first sample, summed over the GPUs it\nwas on then.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "name": {
+          "description": "The name from the most recent sample that resolved one, else the latest\ndirect lookup's. `null` when none resolved.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "paged": {
+          "description": "Whether this process was paged in at least one interval. `null` when\nspill was not measurable for this run.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "peak_shared_bytes": {
+          "description": "The peak, over intervals, of the process's shared-resident bytes summed\nover its GPUs.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "peak_used_bytes": {
+          "description": "The peak, over intervals, of the process's committed bytes summed over\nits GPUs; in an interval with a failed GPU the sum covers the GPUs\nthat answered, so it is a lower bound when the run has a `gap` record.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "pid": {
+          "description": "The process ID.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pid",
+        "name",
+        "baseline_used_bytes",
+        "peak_used_bytes",
+        "baseline_shared_bytes",
+        "peak_shared_bytes",
+        "paged"
+      ]
+    },
+    "WatchSample": {
+      "description": "A `sample` record: one watched process's reading on one GPU for one\ninterval. All rows of one interval share `t_ms` and `wall_clock`. A\nprocess on several GPUs has one row per GPU, so key a reader's rows by\n`(pid, device)`, never by `(t_ms, pid)`. In `hmn_version` 0.2.16 and\nearlier a process not on the one watched GPU read as a row of zeros, not\nas data.\n\nRow rules. A newly watched process starts with a row whose delta is `0`\n(its baseline is its first reading). The first row of a (process, GPU)\npair for a process already watched has `used_delta_bytes` equal to its\n`used_bytes` when that GPU answered the interval before (the pair read\n`0` there); when that GPU did not answer, nothing was read, so the delta\nis `0` and the baseline is the first reading, as for a new process. After\na `null` row, a pair's delta is taken against its last reading from an\ninterval in which its GPU answered. A pair whose bytes drop to `0` gets\none row at `0` with the negative delta, then no more rows, and stays in\n`summary.pids`. A pair never seen on a GPU that fails gets no row: it is\nunknown, not `0`.",
+      "type": "object",
+      "properties": {
+        "device": {
+          "description": "Zero-based index of the GPU the row's bytes are on. `null` when the\nprocess is not listed on any GPU that answered this interval; the\nbytes are then `0`, as in `hmn_version` 0.2.16 and earlier, which could\nnot tell an exited process from one holding nothing. Absent from\n0.2.16 and earlier.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "name": {
+          "description": "The process name. `null` when neither the listing nor a direct lookup\ncould name the process.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "paged": {
+          "description": "Whether this process is being paged on this GPU this interval: the GPU\nis spilling and its shared bytes are at least 256 MiB. `null` exactly\nwhen `spilling` is.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "pid": {
+          "description": "The process ID.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "shared_delta_bytes": {
+          "description": "Signed change of `shared_used_bytes` against the last good sample, in\nbytes. `0` wherever `shared_used_bytes` is a constant `0`. `null` when\nthat GPU's listing failed this interval.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "shared_used_bytes": {
+          "description": "Bytes of this process on this GPU that Windows moved out to system\nRAM (Task Manager's *Shared GPU memory*); not memory shared between\nGPUs. `0` on every backend but Windows `PDH`, which is the only one\nwith such a counter: `spilling: null` marks that case (and also a\nWindows spill tracker that failed, where the bytes are real), and the\nkey keeps `0`, never `null`, there. `null` only when that GPU's listing\nfailed this interval.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "spilling": {
+          "description": "Whether this GPU is spilling at this interval. The same value on every\nrow of this GPU in one interval. `null` when spill is not measurable\nhere (never collapsed into `false`): off Windows, where spill cannot\nexist, or on Windows when the tracker could not be built; also `null`\nwhen the GPU's listing failed. On Windows with a failed tracker the\nshared bytes are still real readings.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "t_ms": {
+          "description": "Milliseconds since attach, taken just before the interval's\nlisting call.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "used_bytes": {
+          "description": "Committed VRAM bytes of this process on this GPU this interval. `null`\nwhen that GPU's listing failed this interval.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "used_delta_bytes": {
+          "description": "Signed change of `used_bytes` against the last good sample of this\nprocess on this GPU, in bytes; negative when memory was freed. `null`\nwhen that GPU's listing failed this interval.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "wall_clock": {
+          "description": "UTC wall-clock time captured at the same instant as `t_ms`,\nISO-8601 with millisecond precision.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t_ms",
+        "wall_clock",
+        "pid",
+        "name",
+        "device",
+        "used_bytes",
+        "used_delta_bytes",
+        "shared_used_bytes",
+        "shared_delta_bytes",
+        "spilling",
+        "paged"
+      ]
+    },
+    "WatchScope": {
+      "description": "What a run could not see, in the `start` record (as known at attach) and\nagain in the `summary` record (over the whole run, except where a key\nsays otherwise).",
+      "type": "object",
+      "properties": {
+        "beyond_top": {
+          "description": "The processes `--top` left out and the GPUs they sit on: in `start`,\nat attach; in `summary`, as of the last interval.",
+          "$ref": "#/$defs/WatchBeyondTop"
+        },
+        "denied_pid_count": {
+          "description": "Processes the OS refused to read, counted host-wide once at attach:\nthe same value in `start` and in `summary`. A process refused later is\nneither followed nor counted. `0` where nothing is refused (off\nmacOS).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "failed_devices": {
+          "description": "One entry per GPU that failed to list, over the run so far (in\n`summary`, over the whole run), with counters; `gap.failed_devices`\nis the GPUs of one interval. Empty when none failed. A GPU that\nanswered again stays listed, and no key says whether it recovered.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WatchFailedDevice"
+          }
+        },
+        "new_pids_followed": {
+          "description": "`true` under `--follow-new`, where processes that appear later are\nfollowed. `false` states the rule, not what happened: it says nothing\nabout whether any process appeared.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "failed_devices",
+        "denied_pid_count",
+        "beyond_top",
+        "new_pids_followed"
+      ]
+    },
+    "WatchSelection": {
+      "description": "How `hmn watch` chooses the processes it follows: the machine-readable\ncounterpart of the mode and criterion on the stderr header.",
+      "type": "object",
+      "properties": {
+        "devices": {
+          "description": "The GPUs the user named with `--device`, in the order given. `null`\nwhen none was named, which means every GPU. The set the user chose,\nnot the set that answered: a named GPU that failed is in\n`scope.failed_devices`. Absent from `hmn_version` 0.2.16 and earlier,\nwhere `--device` took one index and defaulted to `0`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "filters": {
+          "description": "The `--filter` patterns as typed. Empty means no name filter; a name\nqualifies when it contains any one of them, ignoring case.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "min_bytes": {
+          "description": "`--min`: the smallest total footprint, in bytes, a process needs to be\nconsidered. `null` when `--min` was not given.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "mode": {
+          "description": "`explicit` when process IDs were given on the command line, `top`\nfor auto-selection once at attach, `follow_new` for auto-selection\nrepeated every interval (`--follow-new`).",
+          "$ref": "#/$defs/WatchSelectionMode"
+        },
+        "pids": {
+          "description": "The explicit process IDs, in the order given. Empty in the two\nauto-selecting modes. The processes requested, not the processes\nwatched: those are `summary.pids[].pid`.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "top": {
+          "description": "How many processes auto-selection keeps (`--top`). `null` in\n`explicit` mode, where it is ignored.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "mode",
+        "pids",
+        "devices",
+        "top",
+        "filters",
+        "min_bytes"
+      ]
+    },
+    "WatchSelectionMode": {
+      "description": "The values of `selection.mode`.",
+      "oneOf": [
+        {
+          "description": "Exactly the process IDs given on the command line are watched.",
+          "type": "string",
+          "const": "explicit"
+        },
+        {
+          "description": "The top processes by committed VRAM are chosen once at attach.",
+          "type": "string",
+          "const": "top"
+        },
+        {
+          "description": "The top processes are re-chosen every interval (`--follow-new`).",
+          "type": "string",
+          "const": "follow_new"
+        }
+      ]
+    },
+    "WatchSpillEpisode": {
+      "description": "One spill episode in a `summary` record: a stretch of consecutive\nobservations in which shared-resident bytes grew past the threshold.",
+      "type": "object",
+      "properties": {
+        "duration_ms": {
+          "description": "Duration of the episode in milliseconds.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "end_label": {
+          "description": "Label of the observation that ended it. `null` for an episode still\nopen when the watch ended.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "observations": {
+          "description": "Number of observations in the episode.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "peak_shared_bytes": {
+          "description": "Highest shared-resident reading during the episode, in bytes.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "start_label": {
+          "description": "Label of the observation that started the episode.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start_label",
+        "end_label",
+        "peak_shared_bytes",
+        "observations",
+        "duration_ms"
+      ]
+    },
+    "WatchStart": {
+      "description": "The `start` record: which `hmn` build ran, the invocation, the GPUs,\nthe timing, and how processes were chosen. Makes a capture\nself-describing.",
+      "type": "object",
+      "properties": {
+        "argv": {
+          "description": "The invocation, every argument as typed, except that the program path\nis reduced to its file name.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "device": {
+          "description": "Zero-based index of the first GPU that answered at attach. Its value\nduring the grace period. Not the watched GPU when\n`sampled_device_count` is above `1`: the GPU of each reading is\n`sample.device`.",
+          "type": "integer",
+          "format": "uint32",
+          "deprecated": true,
+          "minimum": 0
+        },
+        "device_name": {
+          "description": "Model name of the first GPU that answered at attach. `null` when the\nbackend has no name. Its value during the grace period, with the same\ncaveat as `device`; the name of each used GPU is\n`summary.devices[].device_name`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "deprecated": true
+        },
+        "duration_ms": {
+          "description": "The requested watch duration in milliseconds. `null` when the watch\nruns until interrupted.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "hmn_version": {
+          "description": "The `hmn` version that wrote the stream (`CARGO_PKG_VERSION`).",
+          "type": "string"
+        },
+        "interval_ms": {
+          "description": "The sampling interval in milliseconds.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sampled_device_count": {
+          "description": "How many GPUs are attempted every interval, attach-failed ones\nincluded because they are retried. `1` under `--device`. A count, not\na list: it names no idle GPU. Absent from `hmn_version` 0.2.16 and\nearlier.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "scope": {
+          "description": "What the run could not see, as known at attach: failed GPUs, refused\nprocesses, processes left out by `--top`. Absent from `hmn_version`\n0.2.16 and earlier.",
+          "$ref": "#/$defs/WatchScope"
+        },
+        "selection": {
+          "description": "How processes were chosen.",
+          "$ref": "#/$defs/WatchSelection"
+        },
+        "t_ms": {
+          "description": "Milliseconds since attach. Always `0` on this record.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "wall_clock": {
+          "description": "UTC wall-clock time of the first sample, ISO-8601 with millisecond\nprecision (`YYYY-MM-DDThh:mm:ss.mmmZ`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t_ms",
+        "wall_clock",
+        "hmn_version",
+        "argv",
+        "device",
+        "device_name",
+        "sampled_device_count",
+        "interval_ms",
+        "duration_ms",
+        "selection",
+        "scope"
+      ]
+    },
+    "WatchSummary": {
+      "description": "The `summary` record, written once when the watch ends: the spill report\nper used GPU, the per-(process, GPU) peaks, and the run's scope.\n\nThe nine spill keys and `spilling_at_attach` at the top level are\ndeprecated aggregates over `devices`, each defined in its own comment.\nWhen no used GPU is measurable (including when `devices` is empty), every\none of them carries the value `hmn` 0.2.16 writes for an unmeasurable\ndevice: `measurable: false`, `false`, `0`, `[]`, and `spilling_at_attach:\nnull`, so a consumer parses one shape either way. Under `--device N` on a\nGPU no watched process uses, `devices` is empty, so the top-level spill\nkeys do not carry the GPU-wide spill signal `hmn` 0.2.16 wrote for that\nGPU.",
+      "type": "object",
+      "properties": {
+        "baseline_shared_bytes": {
+          "description": "The first observation's shared-resident reading, in bytes: the\nbaseline the growth threshold is measured against. `0` when nothing\nwas observed, and on every backend but Windows `PDH`. During the\ngrace period: the sum over `devices` of each GPU's first reading,\nwhich were not necessarily taken at the same instant.",
+          "type": "integer",
+          "format": "uint64",
+          "deprecated": true,
+          "minimum": 0
+        },
+        "dedicated_limit_bytes": {
+          "description": "The adapter's dedicated VRAM capacity in bytes. `0` means unknown, not\na real capacity. During the grace period: `0` when any entry of\n`devices` reads `0`, else the maximum over `devices`.",
+          "type": "integer",
+          "format": "uint64",
+          "deprecated": true,
+          "minimum": 0
+        },
+        "devices": {
+          "description": "One entry per GPU the watched processes used, in index order. Empty\nwhen no watched process used a GPU. A GPU the user named with\n`--device` but no watched process used is not listed, so its spill\nstate is not in the record. Absent from `hmn_version` 0.2.16 and\nearlier. Not the `devices` of `scope.beyond_top`, which are the GPUs of\nthe processes `--top` left out.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WatchDeviceSummary"
+          }
+        },
+        "episodes": {
+          "description": "Every spill episode. Empty when no spill was observed. During the grace\nperiod: the episodes of all entries of `devices`, concatenated and\nordered by start time, then by device index. Unattributed: an episode\nhere does not say which GPU it was on; use `devices[].episodes` for\nthat.",
+          "type": "array",
+          "deprecated": true,
+          "items": {
+            "$ref": "#/$defs/WatchSpillEpisode"
+          }
+        },
+        "measurable": {
+          "description": "Whether the spill tracker had a live measurement source. `false`\ndistinguishes \"no spill because none occurred\" from \"no spill because\nthis platform cannot tell\". During the grace period: `true` only when\nevery entry of `devices` is measurable, `false` when `devices` is\nempty.",
+          "type": "boolean",
+          "deprecated": true
+        },
+        "observations": {
+          "description": "Number of successful spill observations folded into the report. `0`\nwhere spill is not measurable. During the grace period: the\nper-GPU observations summed over `devices`, so a run of `n` intervals\non two GPUs reads `2n`, not the number of intervals.",
+          "type": "integer",
+          "format": "uint64",
+          "deprecated": true,
+          "minimum": 0
+        },
+        "peak_dedicated_bytes": {
+          "description": "Highest dedicated-resident reading across the watch, in bytes. `0`\nwhen nothing was observed. During the grace period: the maximum over\n`devices` of each GPU's peak.",
+          "type": "integer",
+          "format": "uint64",
+          "deprecated": true,
+          "minimum": 0
+        },
+        "peak_shared_bytes": {
+          "description": "Highest shared-resident reading across the watch, in bytes: the GPU\nmemory Windows moved out to system RAM (Task Manager's *Shared GPU\nmemory*). `0` when nothing was observed, and on every backend but\nWindows `PDH`, where `measurable: false` marks the case. During the\ngrace period: the maximum over `devices` of each GPU's peak, a reading\nthat occurred, not the sum of peaks.",
+          "type": "integer",
+          "format": "uint64",
+          "deprecated": true,
+          "minimum": 0
+        },
+        "per_pid": {
+          "description": "One entry per watched process, summed over the GPUs it holds memory\non. During the grace period: `baseline_used_bytes` is the sum at the\nprocess's first sample, over the GPUs it was on then;\n`peak_used_bytes` is the peak, over intervals, of the process's bytes\nsummed over its GPUs, not the sum of per-GPU peaks. In an interval in\nwhich one of its GPUs failed the sum covers the GPUs that answered, so\nthe peak is a lower bound when the run has a `gap` record.",
+          "type": "array",
+          "deprecated": true,
+          "items": {
+            "$ref": "#/$defs/WatchPidSummary"
+          }
+        },
+        "pids": {
+          "description": "One entry per (process, GPU) pair seen, flat, in the order the\nprocesses were first watched, then by device index. A process on two\nGPUs has two entries. A pair stays here after its bytes drop to `0`.\nAbsent from `hmn_version` 0.2.16 and earlier. Not the `selection.pids`\nlist of IDs requested.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WatchPidDeviceSummary"
+          }
+        },
+        "scope": {
+          "description": "What the run could not see, over the whole run. Absent from\n`hmn_version` 0.2.16 and earlier.",
+          "$ref": "#/$defs/WatchScope"
+        },
+        "spilled": {
+          "description": "Whether any spill episode was observed. During the grace period:\n`true` when any entry of `devices` spilled.",
+          "type": "boolean",
+          "deprecated": true
+        },
+        "spilling_at_attach": {
+          "description": "`hmn ps`'s one-snapshot verdict taken at attach. `true` means the\nbaseline already includes a spill under way, which the episodes do not\ncount. `null` when not measurable. During the grace period: `true`\nwhen any entry of `devices` is `true`, else `null` when any is\n`null`, else `false`; `null` when no used GPU is measurable, including\nwhen `devices` is empty.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "deprecated": true
+        },
+        "total_spill_duration_ms": {
+          "description": "Total duration of all spill episodes, in milliseconds. During the\ngrace period: the sum of the per-GPU durations over `devices`, not wall\ntime: two GPUs spilling over the same 5 s read 10 s.",
+          "type": "integer",
+          "format": "uint64",
+          "deprecated": true,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "measurable",
+        "spilled",
+        "observations",
+        "baseline_shared_bytes",
+        "peak_shared_bytes",
+        "peak_dedicated_bytes",
+        "dedicated_limit_bytes",
+        "total_spill_duration_ms",
+        "episodes",
+        "spilling_at_attach",
+        "per_pid",
+        "devices",
+        "pids",
+        "scope"
+      ]
+    }
+  }
+}
