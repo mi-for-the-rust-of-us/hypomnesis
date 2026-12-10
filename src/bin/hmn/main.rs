@@ -65,6 +65,11 @@ use crate::watch::{Selection, run_watch};
 mod fits;
 mod format;
 mod ps;
+// The record types are not wired to the writers (they stay hand-written), so
+// nothing constructs or reads them yet: the schema is generated from them.
+#[cfg(feature = "schema")]
+#[allow(dead_code)]
+mod records;
 mod spill;
 mod summary;
 #[cfg(test)]
